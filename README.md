@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Update image tag
-        uses: swapnilkuwar/gitops-update-tag-action@v1
+        uses: swapnilkuwar/gitops-yaml-updater-action@v1
         with:
           repo: "swapnilkuwar/argocd-app"
           branch: "main" # optional
