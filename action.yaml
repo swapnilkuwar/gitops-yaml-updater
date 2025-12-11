@@ -1,0 +1,52 @@
+name: "GitOps Update YAML File"
+author: "Swapnil Kuwar"
+description: "Clones a GitOps repo, updates YAML values using sed, commits and pushes the changes."
+
+branding:
+  icon: edit
+  color: blue
+
+inputs:
+  repo:
+    description: "Target repository in owner/repo format."
+    required: true
+
+  branch:
+    description: "Branch to commit and push changes to."
+    required: false
+    default: "main"
+
+  file:
+    description: "Path to the YAML file inside the repository."
+    required: true
+
+  key:
+    description: "YAML key to update. For nested keys like image.tag, only the final key (tag) will be updated in the nearest matching block."
+    required: false
+    default: "image.tag"
+
+  value:
+    description: "New value to assign to the given YAML key."
+    required: true
+
+  token:
+    description: "GitHub token or PAT with write access. Defaults to github.token."
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run GitOps Update Script
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        chmod +x "${{ github.action_path }}/run.sh"
+        "${{ github.action_path }}/run.sh" \
+          "${{ inputs.repo }}" \
+          "${{ inputs.branch }}" \
+          "${{ inputs.file }}" \
+          "${{ inputs.key }}" \
+          "${{ inputs.value }}" \
+          "${{ inputs.token }}"
+      shell: bash
