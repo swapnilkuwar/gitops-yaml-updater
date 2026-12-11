@@ -31,10 +31,14 @@ fi
 
 echo "✅ Write permission OK"
 
-# Clone repo using token
-echo "🔄 Cloning repository..."
-git clone "https://x-access-token:${TOKEN}@github.com/${REPO}.git" gitops-yml-updater
-cd gitops-yml-updater
+# Use a unique temporary directory so repeated invocations in the same
+# GitHub Actions workspace do not collide with an existing clone.
+WORK_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/gitops-yml-updater.XXXXXX")"
+trap 'rm -rf "$WORK_DIR"' EXIT
+
+echo "🔄 Cloning repository into temporary workspace..."
+git clone "https://x-access-token:${TOKEN}@github.com/${REPO}.git" "$WORK_DIR"
+cd "$WORK_DIR"
 
 # Ensure file exists
 if [[ ! -f "$FILE" ]]; then
