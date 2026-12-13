@@ -1,76 +1,67 @@
-#!/bin/bash
-set -e
+#!/usr/bin/env bash
+set -euo pipefail
 
-REPO="$1"
-BRANCH="$2"
-FILE="$3"
-KEY="$4"
-VALUE="$5"
-TOKEN="$6"
+REPO="${1:?Missing repository}"
+BRANCH="${2:-main}"
+FILE="${3:?Missing YAML file}"
+KEY="${4:?Missing YAML key}"
+VALUE="${5:?Missing YAML value}"
+TOKEN="${6:?Missing GitHub token}"
 
-echo "📦 GitOps Repo: $REPO"
-echo "📄 File: $FILE"
-echo "🔑 Key: $KEY"
-echo "🆕 Value: $VALUE"
-
-OWNER=$(echo "$REPO" | cut -d'/' -f1)
-REPO_NAME=$(echo "$REPO" | cut -d'/' -f2)
-
-echo "🔍 Validating write permissions..."
-
-PERM_JSON=$(curl -s -H "Authorization: token ${TOKEN}" \
-  "https://api.github.com/repos/${OWNER}/${REPO_NAME}")
-
-HAS_PUSH=$(echo "$PERM_JSON" | grep -o '"push": true' || true)
-
-if [[ -z "$HAS_PUSH" ]]; then
-  echo "❌ ERROR: Token does NOT have write permission to ${OWNER}/${REPO_NAME}."
-  echo "🔐 Provide a PAT with repo write access."
+if ! [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+  echo "::error::Invalid owner/repo"
+  exit 1
+fi
+if ! [[ "$KEY" =~ ^[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)*$ ]]; then
+  echo "::error::Expected dot-separated YAML property key"
+  exit 1
+fi
+echo "::add-mask::$TOKEN"
+if ! command -v yq >/dev/null; then
+  echo "::error::yq v4 is required"
   exit 1
 fi
 
-echo "✅ Write permission OK"
+OWNER="${REPO%%/*}"
+NAME="${REPO#*/}"
+PERM="$(curl -fsSL -H "Authorization: Bearer $TOKEN" \
+  -H "Accept: application/vnd.github+json" \
+  "https://api.github.com/repos/$OWNER/$NAME" | yq -r '.permissions.push // false')"
+if [[ "$PERM" != true ]]; then
+  echo "::error::Token cannot push to $REPO"
+  exit 1
+fi
 
-# Use a unique temporary directory so repeated invocations in the same
-# GitHub Actions workspace do not collide with an existing clone.
-WORK_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/gitops-yml-updater.XXXXXX")"
+WORK_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/gitops-yaml-updater.XXXXXX")"
 trap 'rm -rf "$WORK_DIR"' EXIT
+AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+export GIT_CONFIG_COUNT=1
+export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+export GIT_CONFIG_VALUE_0="$AUTH_HEADER"
 
-echo "🔄 Cloning repository into temporary workspace..."
-git clone "https://x-access-token:${TOKEN}@github.com/${REPO}.git" "$WORK_DIR"
+git clone --quiet --branch "$BRANCH" "https://github.com/$REPO.git" "$WORK_DIR"
 cd "$WORK_DIR"
-
-# Ensure file exists
 if [[ ! -f "$FILE" ]]; then
-  echo "❌ ERROR: File '$FILE' not found"
+  echo "::error::YAML file $FILE not found"
   exit 1
 fi
 
-echo "📝 Updating YAML key..."
-
-# Extract final key if nested
-KEY_LEAF=$(echo "$KEY" | awk -F'.' '{print $NF}')
-
-echo "Updating key: $KEY_LEAF"
-
-# For nested key inside a block (like image.tag)
-if [[ "$KEY" == *"."* ]]; then
-  TOP_KEY=$(echo "$KEY" | cut -d'.' -f1)
-  sed -i "/${TOP_KEY}:/,/^[^ ]/ s/${KEY_LEAF}:.*/${KEY_LEAF}: ${VALUE}/" "$FILE"
-else
-  sed -i "s/${KEY_LEAF}:.*/${KEY_LEAF}: ${VALUE}/" "$FILE"
+export GITOPS_KEY="$KEY" GITOPS_VALUE="$VALUE"
+# Resolve each property segment exactly. No sed escaping or ambiguous key matching.
+yq -e 'getpath(split(strenv(GITOPS_KEY); ".")) != null' "$FILE" >/dev/null || {
+  echo "::error::YAML property $KEY is absent from $FILE"
+  exit 1
+}
+yq -i 'setpath(split(strenv(GITOPS_KEY); "."); strenv(GITOPS_VALUE))' "$FILE"
+git add -- "$FILE"
+if git diff --cached --quiet; then
+  echo "No change in GitOps YAML"
+  exit 0
 fi
 
-echo "📌 Updated $KEY → $VALUE"
-
-echo "📦 Committing changes..."
-git config user.email "github-actions@github.com"
-git config user.name "GitHub Actions"
-
-git add "$FILE"
-git commit -m "Update $KEY to $VALUE"
-
-echo "🚀 Pushing to $BRANCH"
-git push origin "$BRANCH"
-
-echo "✅ GitOps update complete!"
+git config user.name "github-actions[bot]"
+git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+git commit -m "Update $KEY for GitOps deployment"
+git pull --rebase origin "$BRANCH"
+git push origin "HEAD:$BRANCH"
+echo "GitOps YAML updated"
