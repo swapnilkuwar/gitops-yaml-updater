@@ -46,13 +46,13 @@ if [[ ! -f "$FILE" ]]; then
   exit 1
 fi
 
-export GITOPS_KEY="$KEY" GITOPS_VALUE="$VALUE"
+export GITOPS_PATH=".$KEY" GITOPS_VALUE="$VALUE"
 # Resolve each property segment exactly. No sed escaping or ambiguous key matching.
-yq -e 'getpath(split(strenv(GITOPS_KEY); ".")) != null' "$FILE" >/dev/null || {
+yq -e 'eval(strenv(GITOPS_PATH)) != null' "$FILE" >/dev/null || {
   echo "::error::YAML property $KEY is absent from $FILE"
   exit 1
 }
-yq -i 'setpath(split(strenv(GITOPS_KEY); "."); strenv(GITOPS_VALUE))' "$FILE"
+yq -i 'eval(strenv(GITOPS_PATH)) = strenv(GITOPS_VALUE)' "$FILE"
 git add -- "$FILE"
 if git diff --cached --quiet; then
   echo "No change in GitOps YAML"
